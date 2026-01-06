@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fast Notion-like Notes</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+
+    .sidebar-item {
+      transition: background 0.1s;
+    }
+
+    .sidebar-item:hover {
+      background-color: #e5e7eb;
+    }
+
+    .sidebar-item.active {
+      background-color: #e5e7eb;
+      font-weight: 600;
+      color: #111;
+    }
+
+    .markdown-body {
+      line-height: 1.7;
+      color: #374151;
+    }
+
+    .markdown-body h1 {
+      font-size: 1.8em;
+      font-weight: 700;
+      border-bottom: 1px solid #eee;
+      margin-bottom: 0.5em;
+    }
+
+    .markdown-body h2 {
+      font-size: 1.5em;
+      font-weight: 600;
+      margin-top: 1em;
+      margin-bottom: 0.5em;
+    }
+
+    .markdown-body ul {
+      list-style-type: disc;
+      padding-left: 1.5em;
+      margin-bottom: 1em;
+    }
+
+    .markdown-body a {
+      color: #2563eb;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
+    .markdown-body code {
+      background: #f3f4f6;
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-family: monospace;
+      color: #ef4444;
+    }
+
+    .markdown-body pre {
+      background: #1f2937;
+      color: #f9fafb;
+      padding: 1em;
+      border-radius: 8px;
+      overflow-x: auto;
+      margin-bottom: 1em;
+    }
+
+    .markdown-body pre code {
+      background: none;
+      color: inherit;
+      padding: 0;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #d1d5db;
+      border-radius: 3px;
+    }
+
+    .rotate-90 {
+      transform: rotate(90deg);
+    }
+
+    .tag-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      background: #dbeafe;
+      color: #1e40af;
+      border-radius: 12px;
+      font-size: 0.75rem;
+      transition: background 0.2s;
+    }
+
+    .tag-item:hover {
+      background: #bfdbfe;
+    }
+
+    .tag-item button {
+      opacity: 0.6;
+      transition: opacity 0.2s;
+    }
+
+    .tag-item button:hover {
+      opacity: 1;
+    }
+
+    .star-btn {
+      transition: all 0.2s;
+    }
+
+    .star-btn:hover {
+      transform: scale(1.2);
+    }
+
+    .star-btn.starred {
+      color: #fbbf24;
+    }
+
+    .filter-btn {
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      transition: all 0.2s;
+    }
+
+    .filter-btn:hover {
+      background: #e5e7eb;
+    }
+
+    .filter-btn.active {
+      background: #dbeafe;
+      color: #1e40af;
+      font-weight: 600;
+    }
+  </style>
+</head>
+
+<body class="bg-white text-gray-800 h-screen flex overflow-hidden">
+
+  <aside class="w-64 bg-gray-50 flex-shrink-0 flex flex-col border-r border-gray-200">
+    <div class="p-3">
+      <div class="relative group">
+        <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-gray-400"></i>
+        <input type="text" id="search-input" placeholder="検索"
+          class="w-full bg-gray-200 text-sm pl-9 pr-3 py-2 rounded focus:bg-white focus:ring-2 focus:ring-blue-400 focus:outline-none transition">
+      </div>
+
+      <!-- フィルターボタン -->
+      <div class="mt-2 flex gap-1">
+        <button id="filter-all" onclick="app.setFilter('all')" class="filter-btn active flex-1">すべて</button>
+        <button id="filter-starred" onclick="app.setFilter('starred')" class="filter-btn flex-1">
+          <i class="fa-solid fa-star text-yellow-400"></i> スター
+        </button>
+      </div>
+
+      <!-- タグ一覧 -->
+      <div id="tag-list" class="mt-3 text-xs"></div>
+    </div>
+
+    <div class="flex-1 overflow-y-auto px-2 pb-4" id="sidebar-list"></div>
+
+    <div class="p-3 border-t border-gray-200 text-sm text-gray-500 hover:text-gray-800 cursor-pointer transition"
+      onclick="app.createFolder()">
+      <i class="fa-solid fa-plus mr-2"></i>新規プロジェクト
+    </div>
+  </aside>
+
+  <main class="flex-1 flex flex-col relative bg-white">
+    <header
+      class="h-12 flex items-center justify-between px-8 border-b border-transparent hover:border-gray-100 transition">
+      <div class="text-xs text-gray-400 breadcrumbs" id="breadcrumbs"></div>
+
+      <div class="flex items-center gap-3">
+        <button id="star-btn" onclick="app.toggleStar()" class="star-btn text-gray-300 hover:text-yellow-400 text-lg"
+          title="スターを付ける">
+          <i class="fa-regular fa-star"></i>
+        </button>
+        <button id="view-toggle-btn" onclick="app.toggleViewMode()"
+          class="text-gray-400 hover:text-gray-800 text-sm px-2 py-1 rounded hover:bg-gray-100">
+          <i class="fa-solid fa-eye"></i>
+        </button>
+        <button onclick="app.deleteCurrentNote()"
+          class="text-gray-400 hover:text-red-600 text-sm px-2 py-1 rounded hover:bg-gray-100">
+          <i class="fa-regular fa-trash-can"></i>
+        </button>
+      </div>
+    </header>
+
+    <div class="flex-1 overflow-y-auto relative">
+      <div class="max-w-3xl mx-auto px-12 py-8 min-h-full">
+        <input type="text" id="note-title" placeholder="無題"
+          class="w-full text-4xl font-bold text-gray-900 border-none focus:outline-none bg-transparent mb-4"
+          autocomplete="off">
+
+        <!-- タグ入力エリア -->
+        <div class="mb-6">
+          <div id="note-tags" class="flex flex-wrap gap-2 mb-2"></div>
+          <div class="flex gap-2">
+            <input type="text" id="tag-input" placeholder="タグを追加 (Enterで確定)"
+              class="text-sm px-3 py-1 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-400 flex-1">
+            <button onclick="app.addTag()" class="text-sm px-3 py-1 bg-blue-500 text-white rounded hover:bg-blue-600">
+              <i class="fa-solid fa-plus"></i> タグ追加
+            </button>
+          </div>
+        </div>
+
+        <textarea id="note-body"
+          class="w-full h-[calc(100vh-350px)] resize-none text-base text-gray-700 leading-relaxed border-none focus:outline-none bg-transparent font-mono"
+          placeholder="ここに内容を入力... (Markdown対応)"></textarea>
+        <div id="note-preview" class="markdown-body hidden min-h-[200px] pb-20"></div>
+
+        <div id="empty-state"
+          class="absolute inset-0 bg-white flex flex-col items-center justify-center text-gray-300 z-50 hidden">
+          <i class="fa-regular fa-file-lines text-5xl mb-4"></i>
+          <p>メモを選択するか、サイドバーから作成してください</p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const KEYS = {
+      FOLDERS: 'notion-clone-folders',
+      NOTES: 'notion-clone-notes',
+      EXPANDED: 'notion-clone-expanded'
+    };
+
+    const appState = {
+      folders: [],
+      notes: [],
+      expandedFolders: new Set(),
+      activeNoteId: null,
+      isPreviewMode: false,
+      filterMode: 'all', // 'all' or 'starred'
+      filterTag: null // null or tag name
+    };
+
+    function init() {
+      loadData();
+      if (appState.folders.length === 0) createDefaultData();
+      renderSidebar();
+      renderEditor();
+      renderTagList();
+
+      document.getElementById('search-input').addEventListener('input', (e) => renderSidebar(e.target.value));
+      document.getElementById('note-title').addEventListener('input', (e) => updateCurrentNote(e.target.value, null));
+      document.getElementById('note-body').addEventListener('input', (e) => {
+        updateCurrentNote(null, e.target.value);
+        renderSidebarItemOnly(appState.activeNoteId);
+      });
+
+      // タグ入力でEnterキー
+      document.getElementById('tag-input').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addTag();
+        }
+      });
+    }
+
+    function createDefaultData() {
+      const folderId = 'folder-' + Date.now();
+      appState.folders = [{ id: folderId, name: 'Getting Started' }];
+      appState.notes = [{
+        id: 'note-' + Date.now(),
+        folderId: folderId,
+        title: '使い方メモ',
+        body: '## Welcome to Fast Notes\n\nこれはNotion風のシンプルメモアプリです。\n\n- 左側でプロジェクト管理\n- **Markdown**が使えます\n- https://google.com のようなURLは自動リンクされます\n\n### 新機能\n- ⭐ スター機能でお気に入りを管理\n- 🏷️ タグでメモを分類\n- 🔍 強化された検索機能',
+        updatedAt: new Date().toISOString(),
+        starred: false,
+        tags: ['使い方', 'サンプル']
+      }];
+      appState.expandedFolders.add(folderId);
+      saveData();
+    }
+
+    function loadData() {
+      const f = localStorage.getItem(KEYS.FOLDERS);
+      const n = localStorage.getItem(KEYS.NOTES);
+      const e = localStorage.getItem(KEYS.EXPANDED);
+      appState.folders = f ? JSON.parse(f) : [];
+      appState.notes = n ? JSON.parse(n) : [];
+
+      // 既存データにstarredとtagsがない場合は追加
+      appState.notes.forEach(note => {
+        if (note.starred === undefined) note.starred = false;
+        if (!note.tags) note.tags = [];
+      });
+
+      if (e) appState.expandedFolders = new Set(JSON.parse(e));
+    }
+
+    function saveData() {
+      localStorage.setItem(KEYS.FOLDERS, JSON.stringify(appState.folders));
+      localStorage.setItem(KEYS.NOTES, JSON.stringify(appState.notes));
+      localStorage.setItem(KEYS.EXPANDED, JSON.stringify([...appState.expandedFolders]));
+    }
+
+    function createFolder() {
+      const name = prompt('新規プロジェクト名:');
+      if (!name) return;
+      const newFolder = { id: 'folder-' + Date.now(), name: name };
+      appState.folders.push(newFolder);
+      appState.expandedFolders.add(newFolder.id);
+      saveData();
+      renderSidebar();
+    }
+
+    function toggleFolder(folderId) {
+      if (appState.expandedFolders.has(folderId)) appState.expandedFolders.delete(folderId);
+      else appState.expandedFolders.add(folderId);
+      saveData();
+      renderSidebar();
+    }
+
+    function createNote(folderId, event) {
+      if (event) event.stopPropagation();
+      const id = 'note-' + Date.now();
+      appState.notes.push({
+        id: id,
+        folderId: folderId,
+        title: '',
+        body: '',
+        updatedAt: new Date().toISOString(),
+        starred: false,
+        tags: []
+      });
+      appState.expandedFolders.add(folderId);
+      saveData();
+      selectNote(id);
+      renderSidebar();
+      renderTagList();
+      setTimeout(() => document.getElementById('note-body').focus(), 50);
+    }
+
+    function selectNote(id) {
+      appState.activeNoteId = id;
+      appState.isPreviewMode = false;
+      renderSidebar();
+      renderEditor();
+    }
+
+    function deleteCurrentNote() {
+      if (!appState.activeNoteId || !confirm('このメモを削除しますか？')) return;
+      appState.notes = appState.notes.filter(n => n.id !== appState.activeNoteId);
+      appState.activeNoteId = null;
+      saveData();
+      renderSidebar();
+      renderEditor();
+      renderTagList();
+    }
+
+    function updateCurrentNote(title, body) {
+      if (!appState.activeNoteId) return;
+      const note = appState.notes.find(n => n.id === appState.activeNoteId);
+      if (!note) return;
+      if (title !== null) note.title = title;
+      if (body !== null) note.body = body;
+      note.updatedAt = new Date().toISOString();
+      saveData();
+    }
+
+    function getDisplayTitle(note) {
+      if (note.title && note.title.trim()) return note.title;
+      if (note.body) {
+        const lines = note.body.split('\n');
+        for (let line of lines) {
+          const clean = line.replace(/[#*`\-]/g, '').trim();
+          if (clean) return clean;
+        }
+      }
+      return '無題';
+    }
+
+    function renderSidebarItemOnly(noteId) {
+      const el = document.getElementById(`sidebar-label-${noteId}`);
+      const note = appState.notes.find(n => n.id === noteId);
+      if (el && note) el.innerText = getDisplayTitle(note);
+    }
+
+    function toggleViewMode() {
+      appState.isPreviewMode = !appState.isPreviewMode;
+      renderEditor();
+    }
+
+    // スター機能
+    function toggleStar() {
+      if (!appState.activeNoteId) return;
+      const note = appState.notes.find(n => n.id === appState.activeNoteId);
+      if (!note) return;
+      note.starred = !note.starred;
+      saveData();
+      updateStarButton();
+      renderSidebar();
+    }
+
+    function updateStarButton() {
+      const btn = document.getElementById('star-btn');
+      if (!appState.activeNoteId) {
+        btn.classList.remove('starred');
+        btn.innerHTML = '<i class="fa-regular fa-star"></i>';
+        return;
+      }
+      const note = appState.notes.find(n => n.id === appState.activeNoteId);
+      if (note && note.starred) {
+        btn.classList.add('starred');
+        btn.innerHTML = '<i class="fa-solid fa-star"></i>';
+      } else {
+        btn.classList.remove('starred');
+        btn.innerHTML = '<i class="fa-regular fa-star"></i>';
+      }
+    }
+
+    // フィルター機能
+    function setFilter(mode) {
+      appState.filterMode = mode;
+      appState.filterTag = null;
+      document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active'));
+      document.getElementById('filter-' + mode).classList.add('active');
+      renderSidebar();
+    }
+
+    function setTagFilter(tag) {
+      appState.filterMode = 'all';
+      appState.filterTag = tag;
+      document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active'));
+      renderSidebar();
+      renderTagList();
+    }
+
+    // タグ機能
+    function addTag() {
+      if (!appState.activeNoteId) return;
+      const input = document.getElementById('tag-input');
+      const tagName = input.value.trim();
+      if (!tagName) return;
+
+      const note = appState.notes.find(n => n.id === appState.activeNoteId);
+      if (!note) return;
+
+      if (!note.tags.includes(tagName)) {
+        note.tags.push(tagName);
+        saveData();
+        renderNoteTags();
+        renderTagList();
+        renderSidebar();
+      }
+
+      input.value = '';
+    }
+
+    function removeTag(tag) {
+      if (!appState.activeNoteId) return;
+      const note = appState.notes.find(n => n.id === appState.activeNoteId);
+      if (!note) return;
+
+      note.tags = note.tags.filter(t => t !== tag);
+      saveData();
+      renderNoteTags();
+      renderTagList();
+      renderSidebar();
+    }
+
+    function renderNoteTags() {
+      const container = document.getElementById('note-tags');
+      if (!appState.activeNoteId) {
+        container.innerHTML = '';
+        return;
+      }
+
+      const note = appState.notes.find(n => n.id === appState.activeNoteId);
+      if (!note || !note.tags || note.tags.length === 0) {
+        container.innerHTML = '';
+        return;
+      }
+
+      container.innerHTML = note.tags.map(tag =>
+        `<span class="tag-item">
+                <i class="fa-solid fa-tag text-xs"></i>
+                ${tag}
+                <button onclick="app.removeTag('${tag}')" class="text-xs">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </span>`
+      ).join('');
+    }
+
+    function renderTagList() {
+      const container = document.getElementById('tag-list');
+
+      // すべてのタグを収集
+      const allTags = new Set();
+      appState.notes.forEach(note => {
+        if (note.tags) {
+          note.tags.forEach(tag => allTags.add(tag));
+        }
+      });
+
+      if (allTags.size === 0) {
+        container.innerHTML = '';
+        return;
+      }
+
+      const tagButtons = Array.from(allTags).map(tag => {
+        const count = appState.notes.filter(n => n.tags && n.tags.includes(tag)).length;
+        const isActive = appState.filterTag === tag;
+        return `<button onclick="app.setTagFilter('${tag}')"
+                class="text-xs px-2 py-1 rounded ${isActive ? 'bg-blue-100 text-blue-800' : 'bg-gray-200 text-gray-700'} hover:bg-blue-100 transition">
+                <i class="fa-solid fa-tag"></i> ${tag} (${count})
+            </button>`;
+      }).join('');
+
+      container.innerHTML = `
+            <div class="text-gray-500 mb-1">タグ</div>
+            <div class="flex flex-wrap gap-1">${tagButtons}</div>
+        `;
+    }
+
+    function renderSidebar(searchQuery = '') {
+      const container = document.getElementById('sidebar-list');
+      container.innerHTML = '';
+
+      appState.folders.forEach(folder => {
+        let folderNotes = appState.notes.filter(n => n.folderId === folder.id);
+
+        // フィルター適用
+        if (appState.filterMode === 'starred') {
+          folderNotes = folderNotes.filter(n => n.starred);
+        }
+
+        if (appState.filterTag) {
+          folderNotes = folderNotes.filter(n => n.tags && n.tags.includes(appState.filterTag));
+        }
+
+        let visibleNotes = folderNotes;
+        let isFolderMatch = false;
+
+        if (searchQuery) {
+          const q = searchQuery.toLowerCase();
+          isFolderMatch = folder.name.toLowerCase().includes(q);
+          visibleNotes = folderNotes.filter(n => {
+            const titleMatch = n.title && n.title.toLowerCase().includes(q);
+            const bodyMatch = n.body && n.body.toLowerCase().includes(q);
+            const tagMatch = n.tags && n.tags.some(tag => tag.toLowerCase().includes(q));
+            return titleMatch || bodyMatch || tagMatch;
+          });
+          if (!isFolderMatch && visibleNotes.length === 0) return;
+        }
+
+        const isExpanded = appState.expandedFolders.has(folder.id) || searchQuery.length > 0;
+
+        const folderDiv = document.createElement('div');
+        folderDiv.innerHTML = `
+                <div class="flex items-center justify-between py-1 px-2 text-sm text-gray-600 rounded cursor-pointer hover:bg-gray-200 mt-2 group" onclick="app.toggleFolder('${folder.id}')">
+                    <div class="flex items-center gap-2 font-medium truncate">
+                        <i class="fa-solid fa-caret-right transition-transform text-gray-400 ${isExpanded ? 'rotate-90' : ''}"></i>
+                        <span class="truncate">${folder.name}</span>
+                    </div>
+                    <button onclick="app.createNote('${folder.id}', event)" class="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-blue-600 p-1"><i class="fa-solid fa-plus"></i></button>
+                </div>`;
+        container.appendChild(folderDiv);
+
+        if (isExpanded) {
+          const notesContainer = document.createElement('div');
+          notesContainer.className = "ml-4 border-l border-gray-200 pl-1";
+          visibleNotes.forEach(note => {
+            const isActive = note.id === appState.activeNoteId;
+            const item = document.createElement('div');
+            item.className = `sidebar-item flex items-center gap-2 py-1 px-2 text-sm text-gray-500 rounded cursor-pointer mb-0.5 ${isActive ? 'active' : ''}`;
+            item.onclick = () => app.selectNote(note.id);
+
+            const starIcon = note.starred ? '<i class="fa-solid fa-star text-yellow-400 text-xs"></i>' : '';
+            const tagIcons = note.tags && note.tags.length > 0 ? `<span class="text-xs text-gray-400">${note.tags.length}🏷️</span>` : '';
+
+            item.innerHTML = `
+                        <i class="fa-regular fa-file-lines text-xs opacity-70"></i>
+                        <span id="sidebar-label-${note.id}" class="truncate flex-1">${getDisplayTitle(note)}</span>
+                        ${starIcon}
+                        ${tagIcons}
+                    `;
+            notesContainer.appendChild(item);
+          });
+
+          if (visibleNotes.length === 0 && !searchQuery) {
+            notesContainer.innerHTML = `<div class="text-xs text-gray-400 pl-2 py-1 italic">メモなし</div>`;
+          }
+          container.appendChild(notesContainer);
+        }
+      });
+    }
+
+    function renderEditor() {
+      const emptyState = document.getElementById('empty-state');
+      const titleInput = document.getElementById('note-title');
+      const bodyTextarea = document.getElementById('note-body');
+      const previewDiv = document.getElementById('note-preview');
+      const viewBtn = document.getElementById('view-toggle-btn');
+      const breadcrumbs = document.getElementById('breadcrumbs');
+
+      if (!appState.activeNoteId) {
+        emptyState.classList.remove('hidden');
+        breadcrumbs.innerText = '';
+        document.getElementById('note-tags').innerHTML = '';
+        updateStarButton();
+        return;
+      }
+
+      emptyState.classList.add('hidden');
+      const note = appState.notes.find(n => n.id === appState.activeNoteId);
+      const folder = appState.folders.find(f => f.id === note.folderId);
+      breadcrumbs.innerText = `${folder ? folder.name : ''} / ${getDisplayTitle(note)}`;
+
+      if (document.activeElement !== titleInput) titleInput.value = note.title;
+      if (document.activeElement !== bodyTextarea) bodyTextarea.value = note.body;
+
+      renderNoteTags();
+      updateStarButton();
+
+      if (appState.isPreviewMode) {
+        bodyTextarea.classList.add('hidden');
+        titleInput.classList.add('hidden');
+        previewDiv.classList.remove('hidden');
+        document.getElementById('note-tags').parentElement.classList.add('hidden');
+        marked.setOptions({ breaks: true, gfm: true });
+        previewDiv.innerHTML = marked.parse(`# ${getDisplayTitle(note)}\n\n${note.body}`);
+        viewBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+      } else {
+        bodyTextarea.classList.remove('hidden');
+        titleInput.classList.remove('hidden');
+        previewDiv.classList.add('hidden');
+        document.getElementById('note-tags').parentElement.classList.remove('hidden');
+        viewBtn.innerHTML = '<i class="fa-solid fa-eye"></i>';
+      }
+    }
+
+    window.app = {
+      createFolder,
+      toggleFolder,
+      createNote,
+      selectNote,
+      deleteCurrentNote,
+      toggleViewMode,
+      toggleStar,
+      setFilter,
+      setTagFilter,
+      addTag,
+      removeTag
+    };
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+
+</html>

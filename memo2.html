@@ -1,0 +1,286 @@
+﻿<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fast Notion-like Notes</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+    .sidebar-item { transition: background 0.1s; }
+    .sidebar-item:hover { background-color: #e5e7eb; }
+    .sidebar-item.active { background-color: #e5e7eb; font-weight: 600; color: #111; }
+    .markdown-body { line-height: 1.7; color: #374151; }
+    .markdown-body h1 { font-size: 1.8em; font-weight: 700; border-bottom: 1px solid #eee; margin-bottom: 0.5em; }
+    .markdown-body h2 { font-size: 1.5em; font-weight: 600; margin-top: 1em; margin-bottom: 0.5em; }
+    .markdown-body ul { list-style-type: disc; padding-left: 1.5em; margin-bottom: 1em; }
+    .markdown-body a { color: #2563eb; text-decoration: underline; cursor: pointer; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
+    .rotate-90 { transform: rotate(90deg); }
+</style>
+</head>
+<body class="bg-white text-gray-800 h-screen flex overflow-hidden">
+
+<aside class="w-64 bg-gray-50 flex-shrink-0 flex flex-col border-r border-gray-200">
+    <div class="p-3">
+        <div class="relative group">
+            <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-gray-400"></i>
+            <input type="text" id="search-input" placeholder="&#x691C;&#x7D22;" class="w-full bg-gray-200 text-sm pl-9 pr-3 py-2 rounded focus:bg-white focus:ring-2 focus:ring-blue-400 focus:outline-none transition">
+        </div>
+    </div>
+    <div class="flex-1 overflow-y-auto px-2 pb-4" id="sidebar-list"></div>
+    <div class="p-3 border-t border-gray-200 text-sm text-gray-500 hover:text-gray-800 cursor-pointer transition" onclick="app.createFolder()">
+        <i class="fa-solid fa-plus mr-2"></i>&#x65B0;&#x898F;&#x30D7;&#x30ED;&#x30B8;&#x30A7;&#x30AF;&#x30C8;
+    </div>
+</aside>
+
+<main class="flex-1 flex flex-col relative bg-white">
+    <header class="h-12 flex items-center justify-between px-8 border-b border-transparent hover:border-gray-100 transition">
+        <div class="text-xs text-gray-400 breadcrumbs" id="breadcrumbs"></div>
+        <div class="flex items-center gap-3">
+            <button id="view-toggle-btn" onclick="app.toggleViewMode()" class="text-gray-400 hover:text-gray-800 text-sm px-2 py-1 rounded hover:bg-gray-100" title="View Mode">
+                <i class="fa-solid fa-eye"></i>
+            </button>
+            <button onclick="app.deleteCurrentNote()" class="text-gray-400 hover:text-red-600 text-sm px-2 py-1 rounded hover:bg-gray-100" title="Delete">
+                <i class="fa-regular fa-trash-can"></i>
+            </button>
+        </div>
+    </header>
+
+    <div class="flex-1 overflow-y-auto relative">
+        <div class="max-w-3xl mx-auto px-12 py-8 min-h-full">
+            <input type="text" id="note-title" placeholder="&#x7121;&#x984C;" class="w-full text-4xl font-bold text-gray-900 border-none focus:outline-none bg-transparent mb-6" autocomplete="off">
+            <textarea id="note-body" class="w-full h-[calc(100vh-250px)] resize-none text-base text-gray-700 leading-relaxed border-none focus:outline-none bg-transparent font-mono" placeholder="&#x3053;&#x3053;&#x306B;&#x5185;&#x5BB9;&#x3092;&#x5165;&#x529B;... (Markdown&#x5BFE;&#x5FDC;)"></textarea>
+            <div id="note-preview" class="markdown-body hidden min-h-[200px] pb-20"></div>
+            
+            <div id="empty-state" class="absolute inset-0 bg-white flex flex-col items-center justify-center text-gray-300 z-50 hidden">
+                <i class="fa-regular fa-file-lines text-5xl mb-4"></i>
+                <p>&#x30E1;&#x30E2;&#x3092;&#x9078;&#x629E;&#x3059;&#x308B;&#x304B;&#x3001;&#x30B5;&#x30A4;&#x30C9;&#x30D0;&#x30FC;&#x304B;&#x3089;&#x4F5C;&#x6210;&#x3057;&#x3066;&#x304F;&#x3060;&#x3055;&#x3044;</p>
+            </div>
+        </div>
+    </div>
+</main>
+
+<script>
+    const KEYS = { FOLDERS: 'notion-clone-folders', NOTES: 'notion-clone-notes', EXPANDED: 'notion-clone-expanded' };
+    const appState = { folders: [], notes: [], expandedFolders: new Set(), activeNoteId: null, isPreviewMode: false };
+
+    // Unicode Escaped Japanese Strings
+    const STR = {
+        DEFAULT_FOLDER: "\u0047\u0065\u0074\u0074\u0069\u006E\u0067\u0020\u0053\u0074\u0061\u0072\u0074\u0065\u0064",
+        DEFAULT_TITLE: "\u4F7F\u3044\u65B9\u30E1\u30E2", // 使い方メモ
+        DEFAULT_BODY: "## Welcome\n\n- \u5DE6\u5074\u3067\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u7BA1\u7406\n- **Markdown**\u5BFE\u5FDC\n- https://google.com \u81EA\u52D5\u30EA\u30F3\u30AF", 
+        NEW_PROJECT_PROMPT: "\u65B0\u898F\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u540D:", // 新規プロジェクト名:
+        DELETE_CONFIRM: "\u3053\u306E\u30E1\u30E2\u3092\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F", // このメモを削除しますか？
+        NO_TITLE: "\u7121\u984C", // 無題
+        NO_MEMO: "\u30E1\u30E2\u306A\u3057" // メモなし
+    };
+
+    function init() {
+        loadData();
+        if (appState.folders.length === 0) createDefaultData();
+        renderSidebar();
+        renderEditor();
+        
+        document.getElementById('search-input').addEventListener('input', (e) => renderSidebar(e.target.value));
+        document.getElementById('note-title').addEventListener('input', (e) => updateCurrentNote(e.target.value, null));
+        document.getElementById('note-body').addEventListener('input', (e) => {
+            updateCurrentNote(null, e.target.value);
+            renderSidebarItemOnly(appState.activeNoteId);
+        });
+    }
+
+    function createDefaultData() {
+        const folderId = 'folder-' + Date.now();
+        appState.folders = [{ id: folderId, name: STR.DEFAULT_FOLDER }];
+        appState.notes = [{
+            id: 'note-' + Date.now(), folderId: folderId, title: STR.DEFAULT_TITLE,
+            body: STR.DEFAULT_BODY,
+            updatedAt: new Date().toISOString()
+        }];
+        appState.expandedFolders.add(folderId);
+        saveData();
+    }
+
+    function loadData() {
+        const f = localStorage.getItem(KEYS.FOLDERS);
+        const n = localStorage.getItem(KEYS.NOTES);
+        const e = localStorage.getItem(KEYS.EXPANDED);
+        appState.folders = f ? JSON.parse(f) : [];
+        appState.notes = n ? JSON.parse(n) : [];
+        if (e) appState.expandedFolders = new Set(JSON.parse(e));
+    }
+
+    function saveData() {
+        localStorage.setItem(KEYS.FOLDERS, JSON.stringify(appState.folders));
+        localStorage.setItem(KEYS.NOTES, JSON.stringify(appState.notes));
+        localStorage.setItem(KEYS.EXPANDED, JSON.stringify([...appState.expandedFolders]));
+    }
+
+    function createFolder() {
+        const name = prompt(STR.NEW_PROJECT_PROMPT);
+        if (!name) return;
+        const newFolder = { id: 'folder-' + Date.now(), name: name };
+        appState.folders.push(newFolder);
+        appState.expandedFolders.add(newFolder.id);
+        saveData();
+        renderSidebar();
+    }
+
+    function toggleFolder(folderId) {
+        if (appState.expandedFolders.has(folderId)) appState.expandedFolders.delete(folderId);
+        else appState.expandedFolders.add(folderId);
+        saveData();
+        renderSidebar();
+    }
+
+    function createNote(folderId, event) {
+        if(event) event.stopPropagation();
+        const id = 'note-' + Date.now();
+        appState.notes.push({ id: id, folderId: folderId, title: '', body: '', updatedAt: new Date().toISOString() });
+        appState.expandedFolders.add(folderId);
+        saveData();
+        selectNote(id);
+        renderSidebar();
+        setTimeout(() => document.getElementById('note-body').focus(), 50);
+    }
+
+    function selectNote(id) {
+        appState.activeNoteId = id;
+        appState.isPreviewMode = false;
+        renderSidebar();
+        renderEditor();
+    }
+
+    function deleteCurrentNote() {
+        if (!appState.activeNoteId || !confirm(STR.DELETE_CONFIRM)) return;
+        appState.notes = appState.notes.filter(n => n.id !== appState.activeNoteId);
+        appState.activeNoteId = null;
+        saveData();
+        renderSidebar();
+        renderEditor();
+    }
+
+    function updateCurrentNote(title, body) {
+        if (!appState.activeNoteId) return;
+        const note = appState.notes.find(n => n.id === appState.activeNoteId);
+        if (title !== null) note.title = title;
+        if (body !== null) note.body = body;
+        note.updatedAt = new Date().toISOString();
+        saveData();
+    }
+
+    function getDisplayTitle(note) {
+        if (note.title && note.title.trim()) return note.title;
+        if (note.body) {
+            const lines = note.body.split('\n');
+            for(let line of lines) {
+                const clean = line.replace(/[#*`\-]/g, '').trim();
+                if(clean) return clean;
+            }
+        }
+        return STR.NO_TITLE;
+    }
+
+    function renderSidebarItemOnly(noteId) {
+        const el = document.getElementById(`sidebar-label-${noteId}`);
+        const note = appState.notes.find(n => n.id === noteId);
+        if(el && note) el.innerText = getDisplayTitle(note);
+    }
+
+    function toggleViewMode() {
+        appState.isPreviewMode = !appState.isPreviewMode;
+        renderEditor();
+    }
+
+    function renderSidebar(searchQuery = '') {
+        const container = document.getElementById('sidebar-list');
+        container.innerHTML = '';
+        appState.folders.forEach(folder => {
+            const folderNotes = appState.notes.filter(n => n.folderId === folder.id);
+            let visibleNotes = folderNotes;
+            let isFolderMatch = false;
+            if (searchQuery) {
+                const q = searchQuery.toLowerCase();
+                isFolderMatch = folder.name.toLowerCase().includes(q);
+                visibleNotes = folderNotes.filter(n => (n.title && n.title.toLowerCase().includes(q)) || (n.body && n.body.toLowerCase().includes(q)));
+                if (!isFolderMatch && visibleNotes.length === 0) return;
+            }
+            const isExpanded = appState.expandedFolders.has(folder.id) || searchQuery.length > 0;
+            
+            const folderDiv = document.createElement('div');
+            folderDiv.innerHTML = `
+                <div class="flex items-center justify-between py-1 px-2 text-sm text-gray-600 rounded cursor-pointer hover:bg-gray-200 mt-2 group" onclick="app.toggleFolder('${folder.id}')">
+                    <div class="flex items-center gap-2 font-medium truncate">
+                        <i class="fa-solid fa-caret-right transition-transform text-gray-400 ${isExpanded ? 'rotate-90' : ''}"></i>
+                        <span class="truncate">${folder.name}</span>
+                    </div>
+                    <button onclick="app.createNote('${folder.id}', event)" class="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-blue-600 p-1"><i class="fa-solid fa-plus"></i></button>
+                </div>`;
+            container.appendChild(folderDiv);
+
+            if (isExpanded) {
+                const notesContainer = document.createElement('div');
+                notesContainer.className = "ml-4 border-l border-gray-200 pl-1";
+                visibleNotes.forEach(note => {
+                    const isActive = note.id === appState.activeNoteId;
+                    const item = document.createElement('div');
+                    item.className = `sidebar-item flex items-center gap-2 py-1 px-2 text-sm text-gray-500 rounded cursor-pointer mb-0.5 ${isActive ? 'active' : ''}`;
+                    item.onclick = () => app.selectNote(note.id);
+                    item.innerHTML = `<i class="fa-regular fa-file-lines text-xs opacity-70"></i><span id="sidebar-label-${note.id}" class="truncate">${getDisplayTitle(note)}</span>`;
+                    notesContainer.appendChild(item);
+                });
+                
+                if (visibleNotes.length === 0 && !searchQuery) {
+                    notesContainer.innerHTML = `<div class="text-xs text-gray-400 pl-2 py-1 italic">${STR.NO_MEMO}</div>`;
+                }
+                container.appendChild(notesContainer);
+            }
+        });
+    }
+
+    function renderEditor() {
+        const emptyState = document.getElementById('empty-state');
+        const titleInput = document.getElementById('note-title');
+        const bodyTextarea = document.getElementById('note-body');
+        const previewDiv = document.getElementById('note-preview');
+        const viewBtn = document.getElementById('view-toggle-btn');
+        const breadcrumbs = document.getElementById('breadcrumbs');
+
+        if (!appState.activeNoteId) {
+            emptyState.classList.remove('hidden');
+            breadcrumbs.innerText = '';
+            return;
+        }
+        emptyState.classList.add('hidden');
+        const note = appState.notes.find(n => n.id === appState.activeNoteId);
+        const folder = appState.folders.find(f => f.id === note.folderId);
+        breadcrumbs.innerText = `${folder ? folder.name : ''} / ${getDisplayTitle(note)}`;
+
+        if (document.activeElement !== titleInput) titleInput.value = note.title;
+        if (document.activeElement !== bodyTextarea) bodyTextarea.value = note.body;
+
+        if (appState.isPreviewMode) {
+            bodyTextarea.classList.add('hidden');
+            titleInput.classList.add('hidden');
+            previewDiv.classList.remove('hidden');
+            marked.setOptions({ breaks: true, gfm: true });
+            previewDiv.innerHTML = marked.parse(`# ${getDisplayTitle(note)}\n\n${note.body}`);
+            viewBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+        } else {
+            bodyTextarea.classList.remove('hidden');
+            titleInput.classList.remove('hidden');
+            previewDiv.classList.add('hidden');
+            viewBtn.innerHTML = '<i class="fa-solid fa-eye"></i>';
+        }
+    }
+
+    window.app = { createFolder, toggleFolder, createNote, selectNote, deleteCurrentNote, toggleViewMode };
+    window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>

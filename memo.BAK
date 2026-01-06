@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fast Notion-like Notes</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+        
+        body { font-family: 'Inter', sans-serif; }
+        
+        /* サイドバーのカスタマイズ */
+        .sidebar-item { transition: background 0.1s; }
+        .sidebar-item:hover { background-color: #e5e7eb; }
+        .sidebar-item.active { background-color: #e5e7eb; font-weight: 600; color: #111; }
+        
+        /* Markdownプレビュースタイル (Notion風) */
+        .markdown-body { line-height: 1.7; color: #374151; }
+        .markdown-body h1 { font-size: 1.8em; font-weight: 700; margin-bottom: 0.5em; padding-bottom: 0.3em; border-bottom: 1px solid #eee; }
+        .markdown-body h2 { font-size: 1.5em; font-weight: 600; margin-top: 1em; margin-bottom: 0.5em; }
+        .markdown-body ul { list-style-type: disc; padding-left: 1.5em; margin-bottom: 1em; }
+        .markdown-body ol { list-style-type: decimal; padding-left: 1.5em; margin-bottom: 1em; }
+        .markdown-body blockquote { border-left: 4px solid #ddd; padding-left: 1em; color: #666; font-style: italic; }
+        .markdown-body code { background: #f3f4f6; padding: 2px 5px; border-radius: 4px; font-family: monospace; color: #ef4444; }
+        .markdown-body pre { background: #1f2937; color: #f9fafb; padding: 1em; border-radius: 8px; overflow-x: auto; margin-bottom: 1em; }
+        .markdown-body pre code { background: none; color: inherit; padding: 0; }
+        .markdown-body a { color: #2563eb; text-decoration: underline; cursor: pointer; }
+        
+        /* スクロールバー */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
+
+        .rotate-90 { transform: rotate(90deg); }
+    </style>
+</head>
+<body class="bg-white text-gray-800 h-screen flex overflow-hidden">
+
+    <aside class="w-64 bg-gray-50 flex-shrink-0 flex flex-col border-r border-gray-200">
+        <div class="p-3">
+            <div class="relative group">
+                <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-gray-400 group-focus-within:text-blue-500"></i>
+                <input type="text" id="search-input" placeholder="検索" class="w-full bg-gray-200 text-sm pl-9 pr-3 py-2 rounded hover:bg-gray-300 focus:bg-white focus:ring-2 focus:ring-blue-400 focus:outline-none transition">
+            </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto px-2 pb-4" id="sidebar-list">
+            </div>
+
+        <div class="p-3 border-t border-gray-200 text-sm text-gray-500 hover:text-gray-800 cursor-pointer transition" onclick="app.createFolder()">
+            <i class="fa-solid fa-plus mr-2"></i>新規プロジェクト
+        </div>
+    </aside>
+
+    <main class="flex-1 flex flex-col relative bg-white">
+        
+        <header class="h-12 flex items-center justify-between px-8 border-b border-transparent hover:border-gray-100 transition">
+            <div class="text-xs text-gray-400 breadcrumbs" id="breadcrumbs">
+                </div>
+            
+            <div class="flex items-center gap-3">
+                <button id="view-toggle-btn" onclick="app.toggleViewMode()" class="text-gray-400 hover:text-gray-800 text-sm px-2 py-1 rounded hover:bg-gray-100" title="プレビュー/編集 切り替え">
+                    <i class="fa-solid fa-eye"></i>
+                </button>
+                <button onclick="app.deleteCurrentNote()" class="text-gray-400 hover:text-red-600 text-sm px-2 py-1 rounded hover:bg-gray-100" title="削除">
+                    <i class="fa-regular fa-trash-can"></i>
+                </button>
+            </div>
+        </header>
+
+        <div class="flex-1 overflow-y-auto relative">
+            <div class="max-w-3xl mx-auto px-12 py-8 min-h-full">
+                
+                <input type="text" id="note-title" placeholder="無題" class="w-full text-4xl font-bold text-gray-900 placeholder-gray-300 border-none focus:outline-none focus:ring-0 bg-transparent mb-6" autocomplete="off">
+
+                <textarea id="note-body" class="w-full h-[calc(100vh-250px)] resize-none text-base text-gray-700 leading-relaxed border-none focus:outline-none focus:ring-0 bg-transparent placeholder-gray-300 font-mono" placeholder="ここに内容を入力... (Markdown対応)"></textarea>
+
+                <div id="note-preview" class="markdown-body hidden min-h-[200px] pb-20"></div>
+
+                <div id="empty-state" class="absolute inset-0 bg-white flex flex-col items-center justify-center text-gray-300 z-50 hidden">
+                    <i class="fa-regular fa-file-lines text-5xl mb-4"></i>
+                    <p>メモを選択するか、サイドバーから作成してください</p>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- データ管理 ---
+        const KEYS = {
+            FOLDERS: 'notion-clone-folders',
+            NOTES: 'notion-clone-notes',
+            EXPANDED: 'notion-clone-expanded' // フォルダの開閉状態保存
+        };
+
+        const appState = {
+            folders: [],
+            notes: [],
+            expandedFolders: new Set(), // 開いているフォルダID
+            activeNoteId: null,
+            isPreviewMode: false
+        };
+
+        // --- 初期化 ---
+        function init() {
+            loadData();
+            
+            // 初回起動時にデータがなければデフォルト作成
+            if (appState.folders.length === 0) {
+                createDefaultData();
+            }
+
+            renderSidebar();
+            renderEditor();
+
+            // イベントリスナー
+            document.getElementById('search-input').addEventListener('input', (e) => {
+                renderSidebar(e.target.value);
+            });
+
+            // タイトル入力時の保存
+            document.getElementById('note-title').addEventListener('input', (e) => {
+                updateCurrentNote(e.target.value, null);
+            });
+
+            // 本文入力時の保存 & 自動タイトル処理
+            document.getElementById('note-body').addEventListener('input', (e) => {
+                const bodyText = e.target.value;
+                updateCurrentNote(null, bodyText);
+                autoGenerateTitle(bodyText);
+            });
+        }
+
+        function createDefaultData() {
+            const folderId = 'folder-' + Date.now();
+            appState.folders = [
+                { id: folderId, name: 'Getting Started' }
+            ];
+            appState.notes = [
+                {
+                    id: 'note-' + Date.now(),
+                    folderId: folderId,
+                    title: '使い方メモ',
+                    body: '## Welcome to Fast Notes\n\nこれはNotion風のシンプルメモアプリです。\n\n- 左側でプロジェクト管理\n- **Markdown**が使えます\n- https://google.com のようなURLは自動リンクされます',
+                    updatedAt: new Date().toISOString()
+                }
+            ];
+            appState.expandedFolders.add(folderId);
+            saveData();
+        }
+
+        function loadData() {
+            const f = localStorage.getItem(KEYS.FOLDERS);
+            const n = localStorage.getItem(KEYS.NOTES);
+            const e = localStorage.getItem(KEYS.EXPANDED);
+
+            appState.folders = f ? JSON.parse(f) : [];
+            appState.notes = n ? JSON.parse(n) : [];
+            if (e) {
+                const arr = JSON.parse(e);
+                appState.expandedFolders = new Set(arr);
+            }
+        }
+
+        function saveData() {
+            localStorage.setItem(KEYS.FOLDERS, JSON.stringify(appState.folders));
+            localStorage.setItem(KEYS.NOTES, JSON.stringify(appState.notes));
+            localStorage.setItem(KEYS.EXPANDED, JSON.stringify([...appState.expandedFolders]));
+        }
+
+        // --- ロジック ---
+
+        // 新規プロジェクト（フォルダ）作成
+        function createFolder() {
+            const name = prompt("新規プロジェクト名:");
+            if (!name) return;
+            
+            const newFolder = { id: 'folder-' + Date.now(), name: name };
+            appState.folders.push(newFolder);
+            appState.expandedFolders.add(newFolder.id); // 作成時は開く
+            saveData();
+            renderSidebar();
+        }
+
+        // フォルダの開閉トグル
+        function toggleFolder(folderId) {
+            if (appState.expandedFolders.has(folderId)) {
+                appState.expandedFolders.delete(folderId);
+            } else {
+                appState.expandedFolders.add(folderId);
+            }
+            saveData();
+            renderSidebar();
+        }
+
+        // メモ作成
+        function createNote(folderId, event) {
+            if(event) event.stopPropagation(); // フォルダトグルを防止
+
+            const id = 'note-' + Date.now();
+            const newNote = {
+                id: id,
+                folderId: folderId,
+                title: '', // 最初は空
+                body: '',
+                updatedAt: new Date().toISOString()
+            };
+            appState.notes.push(newNote);
+            appState.expandedFolders.add(folderId); // 親フォルダを開く
+            
+            saveData();
+            selectNote(id);
+            renderSidebar(); // リスト更新
+
+            // 本文入力にフォーカス (要件: 入力は本文から)
+            setTimeout(() => {
+                document.getElementById('note-body').focus();
+            }, 50);
+        }
+
+        // メモ選択
+        function selectNote(noteId) {
+            appState.activeNoteId = noteId;
+            appState.isPreviewMode = false; // 編集モードに戻す
+            renderSidebar();
+            renderEditor();
+        }
+
+        // メモ削除
+        function deleteCurrentNote() {
+            if (!appState.activeNoteId) return;
+            if (!confirm('このメモを削除しますか？')) return;
+
+            appState.notes = appState.notes.filter(n => n.id !== appState.activeNoteId);
+            appState.activeNoteId = null;
+            saveData();
+            renderSidebar();
+            renderEditor();
+        }
+
+        // メモ更新処理
+        function updateCurrentNote(title, body) {
+            if (!appState.activeNoteId) return;
+            const note = appState.notes.find(n => n.id === appState.activeNoteId);
+            if (!note) return;
+
+            if (title !== null) note.title = title;
+            if (body !== null) note.body = body;
+            
+            note.updatedAt = new Date().toISOString();
+            saveData();
+            
+            // サイドバーのタイトル更新（遅延させてパフォーマンス確保）
+            // ここでは簡易的に都度レンダリングするが、大規模ならDOM直接操作が良い
+            if(title !== null || (title === null && body !== null)) {
+                 // タイトルが変更された、または本文変更で自動タイトルが変わる可能性がある場合
+                 renderSidebarItemOnly(note.id, note.title || "無題");
+            }
+        }
+
+        // 自動タイトル生成 (本文の1行目を取得)
+        function autoGenerateTitle(bodyText) {
+            if (!appState.activeNoteId) return;
+            const note = appState.notes.find(n => n.id === appState.activeNoteId);
+            
+            // ユーザーが明示的にタイトル入力欄に何か書いている場合は上書きしない
+            // という仕様も考えられるが、今回は「タイトル未入力の場合は適当なタイトル」なので
+            // タイトル欄が空なら自動設定する
+            const titleInput = document.getElementById('note-title');
+            
+            if (titleInput.value.trim() === "") {
+                const lines = bodyText.split('\n');
+                let newTitle = "";
+                for(let line of lines) {
+                    const cleanLine = line.replace(/[#*`]/g, '').trim(); // Markdown記号除去
+                    if(cleanLine) {
+                        newTitle = cleanLine;
+                        break;
+                    }
+                }
+                
+                // タイトルが決まったら内部データは更新しないが（saveDataはupdateCurrentNoteで呼ばれる）、
+                // 次回ロード時やサイドバー表示用に使う「仮タイトル」的な扱いは難しいので、
+                // ここでは「タイトル入力欄が空なら、内部データのタイトルも自動更新する」
+                if (newTitle) {
+                    // note.title = newTitle; // ここで上書きするとタイトル欄に勝手に入っちゃう？
+                    // 要件：「タイトル未入力の場合は適当なタイトルを付けてください」
+                    // -> 保存されたデータとしてのタイトルを持たせる。
+                    // ただし、UI上のInputには反映させず、プレースホルダー的に扱うか、
+                    // あるいはサイドバー表示用としてのみ使うか。
+                    // Notionの挙動：本文書くとタイトルが「無題」のまま。
+                    // 今回の挙動：タイトル欄が空なら、サイドバーには本文1行目を出す。
+                    
+                    // 実装方針：サイドバー描画時に「タイトルが空なら本文1行目を使う」ロジックにする。
+                    // データとしては空のままにしておくのが自然。
+                }
+            }
+        }
+
+        // サイドバーの特定アイテムだけ名前更新（チラつき防止）
+        function renderSidebarItemOnly(noteId, newTitle) {
+            const el = document.getElementById(`sidebar-label-${noteId}`);
+            if(el) {
+                // 本文からタイトル取得ロジックの再利用
+                const note = appState.notes.find(n => n.id === noteId);
+                const displayTitle = getDisplayTitle(note);
+                el.innerText = displayTitle;
+            }
+        }
+
+        function getDisplayTitle(note) {
+            if (note.title && note.title.trim() !== "") return note.title;
+            // タイトル空なら本文1行目
+            if (note.body) {
+                const lines = note.body.split('\n');
+                for(let line of lines) {
+                    const clean = line.replace(/[#*`\-]/g, '').trim();
+                    if(clean) return clean;
+                }
+            }
+            return "無題";
+        }
+
+        // プレビュー切り替え
+        function toggleViewMode() {
+            appState.isPreviewMode = !appState.isPreviewMode;
+            renderEditor();
+        }
+
+        // --- レンダリング ---
+
+        function renderSidebar(searchQuery = '') {
+            const container = document.getElementById('sidebar-list');
+            container.innerHTML = '';
+
+            appState.folders.forEach(folder => {
+                // このフォルダ内のメモを取得
+                const folderNotes = appState.notes.filter(n => n.folderId === folder.id);
+                
+                // 検索フィルタ
+                let visibleNotes = folderNotes;
+                let isFolderMatch = false;
+
+                if (searchQuery) {
+                    const q = searchQuery.toLowerCase();
+                    // フォルダ名マッチ or メモ(タイトル/本文)マッチ
+                    isFolderMatch = folder.name.toLowerCase().includes(q);
+                    visibleNotes = folderNotes.filter(n => 
+                        (n.title && n.title.toLowerCase().includes(q)) || 
+                        (n.body && n.body.toLowerCase().includes(q))
+                    );
+                    
+                    // 検索ヒットがなく、フォルダ名もヒットしないなら表示しない
+                    if (!isFolderMatch && visibleNotes.length === 0) return;
+                }
+
+                // フォルダの描画
+                const folderDiv = document.createElement('div');
+                const isExpanded = appState.expandedFolders.has(folder.id) || searchQuery.length > 0; // 検索時は強制展開
+                
+                // フォルダ行
+                folderDiv.innerHTML = `
+                    <div class="flex items-center justify-between py-1 px-2 text-sm text-gray-600 rounded cursor-pointer hover:bg-gray-200 mt-2 group" onclick="toggleFolder('${folder.id}')">
+                        <div class="flex items-center gap-2 font-medium truncate">
+                            <i class="fa-solid fa-caret-right transition-transform text-gray-400 ${isExpanded ? 'rotate-90' : ''}"></i>
+                            <span class="truncate select-none">${folder.name}</span>
+                        </div>
+                        <button onclick="createNote('${folder.id}', event)" class="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-blue-600 p-1" title="メモを追加">
+                            <i class="fa-solid fa-plus"></i>
+                        </button>
+                    </div>
+                `;
+                container.appendChild(folderDiv);
+
+                // メモリスト（子要素）
+                if (isExpanded) {
+                    const notesContainer = document.createElement('div');
+                    notesContainer.className = "ml-4 border-l border-gray-200 pl-1";
+                    
+                    visibleNotes.forEach(note => {
+                        const noteDiv = document.createElement('div');
+                        const isActive = note.id === appState.activeNoteId;
+                        const displayTitle = getDisplayTitle(note);
+
+                        noteDiv.className = `sidebar-item flex items-center gap-2 py-1 px-2 text-sm text-gray-500 rounded cursor-pointer mb-0.5 ${isActive ? 'active' : ''}`;
+                        noteDiv.onclick = () => selectNote(note.id);
+                        noteDiv.innerHTML = `
+                            <i class="fa-regular fa-file-lines text-xs opacity-70"></i>
+                            <span id="sidebar-label-${note.id}" class="truncate select-none">${displayTitle}</span>
+                        `;
+                        notesContainer.appendChild(noteDiv);
+                    });
+                    
+                    if (visibleNotes.length === 0 && !searchQuery) {
+                        notesContainer.innerHTML = `<div class="text-xs text-gray-400 pl-2 py-1 italic">メモなし</div>`;
+                    }
+                    container.appendChild(notesContainer);
+                }
+            });
+        }
+
+        function renderEditor() {
+            const emptyState = document.getElementById('empty-state');
+            const titleInput = document.getElementById('note-title');
+            const bodyTextarea = document.getElementById('note-body');
+            const previewDiv = document.getElementById('note-preview');
+            const breadcrumbs = document.getElementById('breadcrumbs');
+            const viewBtn = document.getElementById('view-toggle-btn');
+
+            if (!appState.activeNoteId) {
+                emptyState.classList.remove('hidden');
+                breadcrumbs.innerText = '';
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            const note = appState.notes.find(n => n.id === appState.activeNoteId);
+            const folder = appState.folders.find(f => f.id === note.folderId);
+
+            // パンくずリスト
+            breadcrumbs.innerText = `${folder ? folder.name : 'Unknown'} / ${getDisplayTitle(note)}`;
+
+            // 値のセット (入力中はカーソル飛びを防ぐため、値が違う時だけセットしたいが、
+            // ここでは簡易実装のためPreviewモード切替時などを考慮してセットする)
+            // ただしTextareaにフォーカスがあるときはセットしない制御が必要だが、
+            // 今回はrenderEditorが頻繁に呼ばれない設計（入力イベントではrenderSidebarItemOnlyのみ）なので大丈夫。
+            
+            if (document.activeElement !== titleInput) {
+                titleInput.value = note.title;
+            }
+            if (document.activeElement !== bodyTextarea) {
+                bodyTextarea.value = note.body;
+            }
+
+            // モード表示切替
+            if (appState.isPreviewMode) {
+                bodyTextarea.classList.add('hidden');
+                previewDiv.classList.remove('hidden');
+                titleInput.classList.add('hidden'); // プレビュー時はタイトル入力も隠すか、あるいはh1表示にするか。
+                // Notion風ならタイトルは常に編集可能だが、Markdownプレビュー要件なので
+                // プレビュー画面全体をレンダリングする
+                
+                // Markedオプション設定（自動リンク、改行）
+                marked.setOptions({
+                    breaks: true,
+                    gfm: true
+                });
+
+                const htmlContent = marked.parse(`# ${getDisplayTitle(note)}\n\n${note.body}`);
+                previewDiv.innerHTML = htmlContent;
+                
+                viewBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+                viewBtn.title = "編集モードへ";
+            } else {
+                bodyTextarea.classList.remove('hidden');
+                previewDiv.classList.add('hidden');
+                titleInput.classList.remove('hidden');
+                
+                viewBtn.innerHTML = '<i class="fa-solid fa-eye"></i>';
+                viewBtn.title = "プレビューモードへ";
+            }
+        }
+
+        // アプリ起動
+        window.app = {
+            createFolder,
+            toggleFolder,
+            createNote,
+            deleteCurrentNote,
+            toggleViewMode
+        };
+        
+        window.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>
